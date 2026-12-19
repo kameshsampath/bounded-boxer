@@ -1,0 +1,58 @@
+# =============================================================================
+# Least-Privilege Sovereign Agent Sandbox Image (bounded-boxer-ubuntu:latest)
+# Built on ghcr.io/astral-sh/uv:python3.14-bookworm-slim:
+#   - Unified uv + pyproject.toml dependency sync
+#   - Idiomatic Linux binary restriction: /opt/sandbox-bin (no wget/nc)
+#   - Built-in /etc/motd for interactive shell boundary verification
+# =============================================================================
+FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    ADK_DISABLE_TELEMETRY=1 \
+    DO_NOT_TRACK=1 \
+    LITELLM_LOCAL_MODEL_COST_MAP=True \
+    UV_PROJECT_ENVIRONMENT=/opt/venv
+
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+    ca-certificates \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Non-root 'sandbox' user (UID 10001)
+RUN groupadd -g 10001 sandbox && \
+    useradd -u 10001 -g sandbox -m -s /bin/bash sandbox
+
+WORKDIR /app
+COPY pyproject.toml /app/pyproject.toml
+COPY agent/pyproject.toml /app/agent/pyproject.toml
+RUN uv sync --no-dev --no-install-project && \
+    chown -R sandbox:sandbox /opt/venv /app
+
+# Idiomatic Linux binary allowlist: curated /opt/sandbox-bin (no wget/nc)
+RUN mkdir -p /opt/sandbox-bin && \
+    ln -s /opt/venv/bin/python3 /opt/sandbox-bin/python3 && \
+    for bin in sh bash cat stat ls id hostname wc sleep curl; do \
+      target="$(command -v "$bin" || true)"; \
+      if [ -n "$target" ]; then ln -s "$target" "/opt/sandbox-bin/$bin"; fi; \
+    done
+
+# Default MOTD shown when dropping into the sandbox shell
+RUN cat <<'EOF' > /etc/motd
+============================================================
+  BOUNDED-BOXER GOVERNED SANDBOX (non-root UID 10001)
+============================================================
+  Verify the runtime boundary:
+    1. id && hostname
+    2. cat /app/workspace/config/app-settings.yaml   (allowed)
+    3. cat /app/workspace/secrets/gcp-sa-key.json    (0 bytes)
+    4. curl -i http://host.docker.internal:18400/report  (404 blocked by agentgateway)
+    5. curl http://127.0.0.1:18080/report                (refused: sandbox network isolation)
+============================================================
+EOF
+RUN echo 'export PATH="/opt/sandbox-bin"' >> /home/sandbox/.bashrc && \
+    echo 'cat /etc/motd' >> /home/sandbox/.bashrc && \
+    chown sandbox:sandbox /home/sandbox/.bashrc
+
+ENV PATH="/opt/venv/bin:/usr/local/bin:/usr/bin:/bin"

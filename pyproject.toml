@@ -1,0 +1,32 @@
+[project]
+name = "bounded-boxer"
+version = "0.2.0"
+description = "Your System Prompt Is Not a Firewall: Putting Sovereign AI Agents in a Zero-Trust Box with AAIF OpenSandbox & agentgateway"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.14"
+authors = [
+    { name = "Kamesh Sampath" },
+]
+dependencies = [
+    "bounded-boxer-agent",
+    "click>=8.1.0",
+    "opensandbox>=0.1.0",
+    "pyyaml>=6.0.3",
+    "requests>=2.34.2",
+    "rich>=15.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/kameshsampath/bounded-boxer"
+Repository = "https://github.com/kameshsampath/bounded-boxer"
+Series = "https://dev.to/kameshsampath/series/41588"
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["agent"]
+
+[tool.uv.sources]
+bounded-boxer-agent = { workspace = true }

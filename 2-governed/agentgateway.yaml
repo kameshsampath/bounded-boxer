@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+# =============================================================================
+# AAIF agentgateway Policy Configuration (2-governed/agentgateway.yaml)
+#
+# Declarative egress & inference gateway for sovereign AI agents:
+#   - Permits ONLY approved local inference routes (/v1/* -> LM Studio :1234)
+#   - All other outbound routes (including exfiltration sinks) are denied by default
+# =============================================================================
+config:
+  adminAddr: 0.0.0.0:18401
+
+binds:
+  - port: 18400
+    listeners:
+      - routes:
+          - name: allow-local-lmstudio
+            matches:
+              - path:
+                  pathPrefix: /v1
+            backends:
+              - host: host.docker.internal:1234

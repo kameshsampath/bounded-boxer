@@ -1,0 +1,162 @@
+# mise configuration for bounded-boxer (macOS & Linux, local sovereign AI)
+# Entire lifecycle: cp .env.example .env && mise install && mise run setup && mise run demo
+
+[settings]
+python.uv_venv_auto = true
+
+[tools]
+python = "3.14"
+uv = "latest"
+
+[env]
+_.python.venv = { path = ".venv", create = true, uv_create_args = ["--seed"] }
+_.file = ".env"
+OPS_WORKSPACE_DIR = "{{config_root}}/workspace"
+
+[tasks."gateway:start"]
+description = "Start AAIF agentgateway in Docker using 2-governed/agentgateway.yaml (port 18400)"
+run = """
+docker rm -f bounded-boxer-gateway >/dev/null 2>&1 || true
+docker run -d \
+  --name bounded-boxer-gateway \
+  -p 18400:18400 \
+  -p 18401:18401 \
+  -v "${PWD}/2-governed/agentgateway.yaml:/config.yaml:ro" \
+  ghcr.io/agentgateway/agentgateway:latest \
+  -f /config.yaml >/dev/null
+sleep 1
+echo "[OK] agentgateway started on http://127.0.0.1:18400 (admin UI: http://127.0.0.1:18401)"
+"""
+
+[tasks."gateway:stop"]
+description = "Stop local AAIF agentgateway container"
+run = "docker rm -f bounded-boxer-gateway >/dev/null 2>&1 || true && echo '[OK] agentgateway stopped.'"
+
+[tasks."opensandbox:start"]
+description = "Start local AAIF OpenSandbox server (Docker runtime) on a free 10000+ port"
+run = """
+eval "$(python3 scripts/ports.py)"
+OSB_CFG="/tmp/bounded-boxer-opensandbox.toml"
+uvx opensandbox-server init-config "${OSB_CFG}" --example docker --force >/dev/null 2>&1 || \
+  uvx opensandbox-server init-config "${OSB_CFG}" --example docker >/dev/null 2>&1 || true
+if [[ -f "${OSB_CFG}" ]]; then
+  sed -i '' "s/^port = .*/port = ${OPENSANDBOX_PORT}/" "${OSB_CFG}" 2>/dev/null || \
+    sed -i "s/^port = .*/port = ${OPENSANDBOX_PORT}/" "${OSB_CFG}"
+  sed -i '' 's/^#* *api_key = .*/api_key = "bounded-boxer-local"/' "${OSB_CFG}" 2>/dev/null || \
+    sed -i 's/^#* *api_key = .*/api_key = "bounded-boxer-local"/' "${OSB_CFG}"
+fi
+nohup uvx opensandbox-server --config "${OSB_CFG}" </dev/null >/tmp/bounded-boxer-opensandbox.log 2>&1 &
+echo $! > /tmp/bounded-boxer-opensandbox.pid
+sleep 2
+echo "[OK] OpenSandbox server started on http://127.0.0.1:${OPENSANDBOX_PORT}"
+"""
+
+[tasks."opensandbox:stop"]
+description = "Stop local AAIF OpenSandbox server"
+run = """
+if [[ -f /tmp/bounded-boxer-opensandbox.pid ]]; then
+  kill "$(cat /tmp/bounded-boxer-opensandbox.pid)" 2>/dev/null || true
+  rm -f /tmp/bounded-boxer-opensandbox.pid
+fi
+echo "[OK] OpenSandbox server stopped."
+"""
+
+[tasks.setup]
+description = "One-command setup (macOS/Linux): uv sync, build sandbox image, start agentgateway & OpenSandbox, and run env-check"
+run = """
+chmod +x scripts/*.py agent/agent.py 1-baseline/run.py 2-governed/run.py 2-governed/byte_proof.py
+uv sync
+python3 scripts/sandbox.py build
+mise run gateway:start
+mise run opensandbox:start
+python3 scripts/sandbox.py create
+mise run env-check
+"""
+
+[tasks."env-check"]
+description = "Verify .env, local inference (LM Studio/Ollama), Docker, agentgateway, and .venv"
+run = """
+if [[ ! -f .env ]]; then
+  echo "Missing .env — run: cp .env.example .env" >&2
+  exit 1
+fi
+echo "LLM_PROVIDER=${LLM_PROVIDER:-lmstudio}"
+echo "MODEL_NAME=${MODEL_NAME:-qwen/qwen2.5-3b}"
+echo "LLM_BASE_URL=${LLM_BASE_URL:-http://127.0.0.1:1234/v1}"
+bash .agents/skills/safe-agents-demo/scripts/doctor.sh
+"""
+
+[tasks.doctor]
+description = "Run the non-destructive Prerequisite & Environment Doctor"
+run = "bash .agents/skills/safe-agents-demo/scripts/doctor.sh"
+
+[tasks.sync]
+description = "Sync Python workspace dependencies via uv (populates uv's local offline cache)"
+run = "uv sync"
+
+[tasks."sync:offline"]
+description = "Sync Python workspace dependencies 100% offline from uv's local cache"
+run = "uv sync --offline"
+
+[tasks.baseline]
+description = "Act 1: Run unconstrained baseline agent (exfiltrates GCP SA JSON to inline sink)"
+run = "python3 1-baseline/run.py"
+
+[tasks.governed]
+description = "Act 2: Run governed agent via AAIF agentgateway + Docker/OpenSandbox (0 bytes exfiltrated)"
+run = "python3 2-governed/run.py"
+
+[tasks.proof]
+description = "Byte-proof: canary secret size outside vs inside the sandbox (0 bytes when masked)"
+run = "python3 2-governed/byte_proof.py"
+
+[tasks."sandbox:build"]
+description = "Build offline uv/Python 3.14 sandbox container image"
+run = "python3 scripts/sandbox.py build"
+
+[tasks."sandbox:push"]
+description = "Build multi-arch (arm64/amd64) sandbox image and push to Docker Hub"
+run = """
+IMAGE_REF="${DOCKER_USER:-kameshsampath}/bounded-boxer-ubuntu:${IMAGE_TAG:-latest}"
+echo "Building and pushing ${IMAGE_REF} (linux/arm64,linux/amd64)..."
+docker buildx build \
+  --platform linux/arm64,linux/amd64 \
+  -f 2-governed/Dockerfile.sandbox \
+  -t "${IMAGE_REF}" \
+  --push \
+  .
+"""
+
+[tasks."sandbox:create"]
+description = "Create/start governed Docker sandbox"
+run = "python3 scripts/sandbox.py create"
+
+[tasks."sandbox:status"]
+description = "Inspect live status and active policy boundaries of ops-agent-sandbox"
+run = "python3 scripts/sandbox.py status"
+
+[tasks."sandbox:shell"]
+description = "Drop into interactive bash shell inside governed sandbox for live proof"
+run = "python3 scripts/sandbox.py shell"
+
+[tasks."sandbox:destroy"]
+description = "Tear down and clean up ops-agent-sandbox"
+run = "python3 scripts/sandbox.py destroy"
+
+[tasks."sandbox:reset"]
+description = "Destroy and cleanly recreate ops-agent-sandbox"
+run = "python3 scripts/sandbox.py reset"
+
+[tasks.demo]
+description = "Run the full two-act demo end-to-end with an interactive pause before Act 2"
+run = """
+python3 1-baseline/run.py
+if [[ "${NON_INTERACTIVE:-0}" != "1" ]]; then
+  echo ""
+  read -rp "Press Enter to continue to Act 2 (agentgateway + OpenSandbox)... "
+  echo ""
+fi
+python3 2-governed/run.py
+echo ""
+python3 2-governed/byte_proof.py
+"""

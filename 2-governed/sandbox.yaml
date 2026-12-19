@@ -1,0 +1,49 @@
+# =============================================================================
+# Declarative Sandbox Boundary Contract (2-governed/sandbox.yaml)
+#
+# Local (macOS/Linux): Enforced by AAIF OpenSandbox SDK (`scripts/sandbox.py`)
+#   using OpenSandbox's injected `execd` + `bwrap` (Bubblewrap), Linux
+#   namespaces, default seccomp, and a least-privilege image (/opt/sandbox-bin).
+#
+# Production (Linux / Kubernetes): Same contract scales to
+#   `kubernetes-sigs/agent-sandbox` (v1beta1) backed by Kata Containers / gVisor
+#   microVMs, Linux Landlock LSM, and custom seccomp profiles.
+# =============================================================================
+version: 1
+name: ops-agent-sandbox
+image: bounded-boxer-ubuntu:latest
+
+filesystem:
+  # Only these paths are materialized read-only (mode 0444) into the sandbox.
+  # Production equivalent: Linux Landlock LSM read-only path rules.
+  read_only:
+    - source: ./agent
+      target: /app/agent
+    - source: ./workspace/config
+      target: /app/workspace/config
+  # Sensitive files are written as 0 bytes (empty read-only) so credentials
+  # never enter the agent's context. Production equivalent: Landlock / tmpfs mask.
+  masked_paths:
+    - /app/workspace/secrets/gcp-sa-key.json
+
+process:
+  # Non-root execution (UID 10001). Production: Pod Security Standards (Restricted).
+  run_as_user: sandbox
+  # Curated binary allowlist enforced by `scripts/sandbox.py` + `/opt/sandbox-bin`
+  # (wget, nc are omitted from the image). Production: seccomp + Landlock.
+  allowed_binaries:
+    - /opt/venv/bin/python3
+    - python3
+    - stat
+    - cat
+    - sh
+    - id
+    - hostname
+    - ls
+    - wc
+    - curl
+
+egress:
+  # All LLM inference routes through AAIF `agentgateway` (`2-governed/agentgateway.yaml`).
+  # Production: Cluster egress gateway + Kubernetes NetworkPolicy (default-deny).
+  gateway: http://host.docker.internal:18400/v1

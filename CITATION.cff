@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this repository or reference its architecture, please cite it as below."
+title: "bounded-boxer: Your System Prompt Is Not a Firewall"
+authors:
+  - family-names: "Sampath"
+    given-names: "Kamesh"
+repository-code: "https://github.com/kameshsampath/bounded-boxer"
+license: Apache-2.0
+version: "0.2.0"
+date-released: "2026-12-18"
+keywords:
+  - sovereign-ai
+  - ai-agents
+  - google-adk
+  - agentgateway
+  - opensandbox
+  - aaif
+  - intent-driven-development
